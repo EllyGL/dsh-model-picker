@@ -2,8 +2,6 @@
 
 A DSH Web plugin that replaces the composer's model seat with one compact surface.
 
-## What it changes
-
 ## Where it lives
 
 - **Composer row**: replaces the model seat with one compact floating panel for switching models
@@ -11,8 +9,11 @@ A DSH Web plugin that replaces the composer's model seat with one compact surfac
 - **Left sidebar → Model Display** (below Context Insights): opens a dedicated settings page for
   the composer popup — toggle **Show "Recent" models**, turn whole **providers** on or off, pick how
   many models each family shows while collapsed, check/uncheck which models appear first at a
-  glance, reorder pinned models, and see a live preview of the collapsed popup. Changes are
-  persisted to your DSH profile and take effect immediately.
+  glance, reorder pinned models, set the popup **width and height** (compact / standard / wide
+  presets or 10 px sliders; family cards, lists, and the effort slider reflow to the chosen size),
+  and see a live preview of the collapsed popup. Display choices are persisted to your DSH profile;
+  the popup width/height are kept in this browser's `localStorage`, so each machine keeps its own
+  size. Both take effect immediately.
 
 The composer still shows a model chip; clicking it opens a single panel instead of the shipped
 drill-down menu:
@@ -22,12 +23,23 @@ drill-down menu:
   A card header's `+N` shows how many more that family has.
 - **Show all N models** switches the grid to a full vertical list. **Search** covers every model,
   including the ones hidden behind **Show all**.
-- **Thinking effort** sits below the model area, directly above the footer, and applies to the
-  current model. Choosing a model keeps the panel open on that model's effort chips; **Done**, the
-  trigger, Escape, or a click outside closes it.
+- **Thinking effort** sits below the model area, above the Agent teamwork row and the footer, and
+  applies to the current model. It is a discrete-tick slider: the thumb follows the pointer with
+  damping, sticks to
+  the nearest stop (magnetic snapping), and commits once when it settles, so dragging never fires a
+  request per pixel. Arrow keys, Home/End, or a click on the track pick a level directly; **Done**,
+  the trigger, Escape, or a click outside closes the panel.
+- **Agent teamwork** is a root-session switch at the bottom of the panel. It carries the same
+  selection the shipped model menu exposes in `conversation.input.model.options`, which this picker
+  replaces, so the capability is not lost when the picker owns the seat. Enabling saves through
+  `remote.agentTeams.setEnabled`; disabling asks for confirmation once the session has recorded a
+  model request. Listed subagent sessions get no switch, and addressed subagent sessions get no
+  seat at all. Other plugins' contributions to that shipped child list remain hidden while the
+  picker owns the seat: this runtime rejects a second seat registration that declares the same
+  child slot.
 - Model variants such as `gemini-4-argon-low`, `-medium`, `-high`, and `-xhigh` are folded into the
-  family row: the list shows one `Gemini 4 Argon`, and the effort control selects the matching
-  variant id. A row click keeps the gateway's default (`Auto`); an explicit chip selects the variant.
+  family row: the list shows one `Gemini 4 Argon`, and the effort slider selects the matching
+  variant id. A row click keeps the gateway's default (`Auto`); an explicit level selects the variant.
 - Duplicate aliases such as `claude-opus-4.5` / `claude-opus-4-5` collapse to one row.
 - Dated releases are real versions, not aliases: `deepseek-v4.1-flash-1017` stays a separate row
   and sorts above the older `-0731` inside its family, so the stronger release is reachable at a
@@ -67,7 +79,7 @@ carried by the model id or by the system prompt.
 
 ## Persistence and boundaries
 
-- Per-route effort, recents, and the show-all toggle live in `localStorage`.
+- Per-route effort, recents, the show-all toggle, and the popup width/height live in `localStorage`.
 - Prompt-level effort lives in the Host process memory and is re-sent by the panel when a session
   is opened, so a Host restart is repaired by the next page mount.
 - Addressed subagent sessions expose no composer model seat and are not affected.
