@@ -805,8 +805,8 @@ window.__ModuleLoader__.load({
       const size = panel ?? PANEL_DEFAULT
       const viewportWidth = window.innerWidth
       const viewportHeight = window.innerHeight
-      const width = Math.max(240, Math.min(PANEL_SIZE.maxWidth, size.width, viewportWidth - 24))
-      const left = Math.max(12, Math.min(rect.left, viewportWidth - width - 12))
+      const width = Math.max(240, Math.min(PANEL_SIZE.maxWidth, size.width, viewportWidth - 32))
+      const left = Math.max(16, Math.min(rect.left, viewportWidth - width - 16))
       const preferred = Math.max(PANEL_SIZE.minHeight, Math.min(PANEL_SIZE.maxHeight, size.height))
       const above = rect.top - 12
       const below = viewportHeight - rect.bottom - 12
@@ -2517,13 +2517,13 @@ window.__ModuleLoader__.load({
 .dmp-slider-off { opacity: 0.55; }
 .dmp-slider-off .dmp-slider-track { cursor: default; }
 .dmp-list {
-  flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 2px 0;
+  flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 2px 0;
   scrollbar-width: thin;
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 .dmp-families {
-  flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto;
+  flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto;
   display: grid; grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
   align-content: start; gap: 4px; padding: 2px;
   scrollbar-width: thin;
