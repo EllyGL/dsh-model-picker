@@ -91,7 +91,7 @@ window.__ModuleLoader__.load({
       'panel.showRecentDesc': '在弹窗顶部显示最近切换过的模型胶囊，方便快速切回。',
       'panel.perFamily': '每家默认显示数量',
       'panel.perFamilyDesc': '弹窗未展开时，每个模型家族卡片里展示几个模型（1–6）。',
-      'panel.perFamilyIgnored': '已开启“仅显示勾选的模型”，每家会直接显示所有已勾选的模型。',
+      'panel.perFamilyIgnored': '已开启“仅显示勾选的模型”，每家用勾选的模型；点一个数字会同时关闭它并应用该数量。',
       'panel.featuredOnly': '仅显示勾选的模型',
       'panel.featuredOnlyDesc': '开启后，未展开时每家只显示下方勾选的模型；若某家未勾选则回退到该家首位模型。',
       'panel.providers': '提供商显示',
@@ -170,7 +170,7 @@ window.__ModuleLoader__.load({
       'panel.showRecentDesc': 'Display recently used model pills at the top of the composer popup.',
       'panel.perFamily': 'Models per family (collapsed)',
       'panel.perFamilyDesc': 'How many models each family card shows before clicking "Show all" (1–6).',
-      'panel.perFamilyIgnored': 'Ignored while "Show pinned models only" is on — every pinned model in a family is shown.',
+      'panel.perFamilyIgnored': 'Ignored while "Show pinned models only" is on — each family shows its pinned models. Picking a number turns that off and applies the count.',
       'panel.featuredOnly': 'Show pinned models only',
       'panel.featuredOnlyDesc': 'When collapsed, show only pinned models in each family (falls back to top model if none pinned).',
       'panel.providers': 'Providers',
@@ -2144,8 +2144,14 @@ window.__ModuleLoader__.load({
                       type: 'button',
                       className: `dmp-seg-btn${collapsedPerFamily === count ? ' dmp-seg-btn-on' : ''}`,
                       'aria-pressed': collapsedPerFamily === count,
-                      disabled: !writable || saveState.phase === 'saving' || settings.featuredOnly === true,
-                      onClick: () => { void commitPatch({ collapsedPerFamily: count }) },
+                      // Picking a count is always allowed: while "pin only" is on it
+                      // turns that off, which is the only way the count matters.
+                      disabled: !writable || saveState.phase === 'saving',
+                      onClick: () => {
+                        void commitPatch(settings.featuredOnly === true
+                          ? { collapsedPerFamily: count, featuredOnly: false }
+                          : { collapsedPerFamily: count })
+                      },
                     }, String(count))))),
                 h('div', { className: 'dmp-cfg-row' },
                   h('div', { className: 'dmp-cfg-row-copy' },
