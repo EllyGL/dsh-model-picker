@@ -205,7 +205,7 @@ window.__ModuleLoader__.load({
     /** Popup size bounds, in CSS pixels. */
     const PANEL_SIZE = { minWidth: 280, maxWidth: 560, minHeight: 300, maxHeight: 760 }
 
-    /** Default popup size; matches the CSS fallback. */
+    /** Default popup size used when nothing is stored. */
     const PANEL_DEFAULT = { width: 340, height: 460 }
 
     /**
@@ -1721,6 +1721,10 @@ window.__ModuleLoader__.load({
       const searchRef = useRef(null)
       const loadRef = useRef(load)
       loadRef.current = load
+      // The resize listener outlives a render, so it reads the size from a ref
+      // instead of a stale closure.
+      const panelSizeRef = useRef(store.panel)
+      panelSizeRef.current = store.panel
       const panelId = `dmp-panel-${useId().replaceAll(':', '')}`
 
       // Sync the open-state across clicks cleanly; listen to storage events too
@@ -1755,7 +1759,7 @@ window.__ModuleLoader__.load({
         }
         const onResize = () => {
           const rect = triggerRef.current?.getBoundingClientRect()
-          if (rect !== undefined) setPosition(panelPosition(rect, store.panel))
+          if (rect !== undefined) setPosition(panelPosition(rect, panelSizeRef.current))
         }
         let scrollFrame = 0
         const onScroll = event => {
@@ -1862,7 +1866,7 @@ window.__ModuleLoader__.load({
 
       const panel = position === null ? null : h(PickerContent, {
         t, available, sessionId, directory, load, select, settings,
-        store, setStore, query, setQuery, searchRef,
+        store, setStore, query, setQuery, searchRef, locked,
         menuRef, panelId, style: position, mode: 'popup',
         // The team switch needs the slot runtime's projection hook; without it
         // the panel omits the row instead of throwing.
@@ -2511,11 +2515,12 @@ window.__ModuleLoader__.load({
     transform: translate(-50%, -50%) translate(var(--dmp-dx, 22px), var(--dmp-dy, 0px)) scale(1);
   }
 }
-.dmp-slider-off { opacity: 0.5; }
-.dmp-slider-off .dmp-slider-track { cursor: default; }
-@media (hover: hover) { .dmp-slider-label:hover { color: var(--dsw-alias-label-primary); } }
 .dmp-slider-off { opacity: 0.55; }
 .dmp-slider-off .dmp-slider-track { cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .dmp-slider-thumb { transition: none; }
+  .dmp-boost { animation: none; opacity: 0; }
+}
 .dmp-list {
   flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 2px 0;
   scrollbar-width: thin;

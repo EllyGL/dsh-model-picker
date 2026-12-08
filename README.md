@@ -11,8 +11,9 @@ A DSH Web plugin that replaces the composer's model seat with one compact surfac
   many models each family shows while collapsed, check/uncheck which models appear first at a
   glance, reorder pinned models, set the popup **width and height** (compact / standard / wide
   presets or 10 px sliders; family cards, lists, and the effort slider reflow to the chosen size),
-  and see a live preview of the collapsed popup. Changes are persisted to your DSH profile and take
-  effect immediately.
+  and see a live preview of the collapsed popup. Display choices are persisted to your DSH profile;
+  the popup width/height are kept in this browser's `localStorage`, so each machine keeps its own
+  size. Both take effect immediately.
 
 The composer still shows a model chip; clicking it opens a single panel instead of the shipped
 drill-down menu:
@@ -22,10 +23,11 @@ drill-down menu:
   A card header's `+N` shows how many more that family has.
 - **Show all N models** switches the grid to a full vertical list. **Search** covers every model,
   including the ones hidden behind **Show all**.
-- **Thinking effort** sits below the model area, directly above the footer, and applies to the
-  current model. It is a discrete-tick slider: the thumb follows the pointer with damping, sticks to
+- **Thinking effort** sits below the model area, above the Agent teamwork row and the footer, and
+  applies to the current model. It is a discrete-tick slider: the thumb follows the pointer with
+  damping, sticks to
   the nearest stop (magnetic snapping), and commits once when it settles, so dragging never fires a
-  request per pixel. Arrow keys, Home/End, or a click on a stop label pick a level directly; **Done**,
+  request per pixel. Arrow keys, Home/End, or a click on the track pick a level directly; **Done**,
   the trigger, Escape, or a click outside closes the panel.
 - **Agent teamwork** is a root-session switch at the bottom of the panel. It carries the same
   selection the shipped model menu exposes in `conversation.input.model.options`, which this picker
@@ -77,7 +79,7 @@ carried by the model id or by the system prompt.
 
 ## Persistence and boundaries
 
-- Per-route effort, recents, and the show-all toggle live in `localStorage`.
+- Per-route effort, recents, the show-all toggle, and the popup width/height live in `localStorage`.
 - Prompt-level effort lives in the Host process memory and is re-sent by the panel when a session
   is opened, so a Host restart is repaired by the next page mount.
 - Addressed subagent sessions expose no composer model seat and are not affected.
