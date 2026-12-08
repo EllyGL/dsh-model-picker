@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Compact model picker",
-    "description": "Replaces the composer model seat with a compact popup (parallel family cards, search, and thinking effort below) and adds a Model Display settings page in the left sidebar (below Context Insights) to configure first-glance models, provider visibility, and whether to show Recent models."
+    "description": "Replaces the composer model seat with a compact popup (parallel family cards, search, a discrete-tick thinking-effort slider, and the root session's Agent teamwork switch) and adds a Model Display settings page in the left sidebar (below Context Insights) to configure first-glance models, provider visibility, and whether to show Recent models."
   }
 }

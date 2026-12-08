@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
       subscribe: () => () => {},
       getSnapshot: () => EMPTY_DIRECTORY_STATE,
     }
-    const VARIANT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'minimal']
+    const VARIANT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh']
 
     const zh = {
       'provider.account': 'DeepSeek 账号',
@@ -67,6 +67,15 @@ window.__ModuleLoader__.load({
       'showAll': '显示全部 {n} 个模型',
       'showLess': '收起完整列表',
       'done': '完成',
+      'team.title': 'Agent 团队',
+      'team.desc': '本会话与其子代理共享一块任务板，并启用团队任务工具。',
+      'team.on': '已开启',
+      'team.off': '已关闭',
+      'team.confirm': '关闭后，本会话及其子代理树的后续步骤不再获得团队任务工具与协作指引。已建立的任务与子代理会保留；关闭也可能降低缓存复用，后续请求可能重新计费。',
+      'team.confirmYes': '确认关闭',
+      'team.cancel': '取消',
+      'team.failed': '团队模式切换失败：{message}',
+      'team.unavailable': '当前配置没有提供 Agent 团队服务',
       'warning.groupLoad': '{name} 加载失败：{message}',
       'fallback': '请选择模型',
       'loading': '正在加载模型…',
@@ -104,6 +113,13 @@ window.__ModuleLoader__.load({
       'panel.catalogError': '模型目录加载失败：{message}',
       'panel.moveUp': '前移',
       'panel.moveDown': '后移',
+      'panel.size': '弹窗大小',
+      'panel.sizeDesc': '调整输入框弹窗的宽度与高度；模型卡片、列表和强度条会按尺寸自动重排。',
+      'panel.width': '宽',
+      'panel.height': '高',
+      'panel.preset.compact': '紧凑',
+      'panel.preset.standard': '标准',
+      'panel.preset.wide': '宽屏',
     }
 
     const en = {
@@ -130,6 +146,15 @@ window.__ModuleLoader__.load({
       'showAll': 'Show all {n} models',
       'showLess': 'Collapse list',
       'done': 'Done',
+      'team.title': 'Agent teamwork',
+      'team.desc': 'Shares one task board across this session and its subagents, with the team task tools.',
+      'team.on': 'On',
+      'team.off': 'Off',
+      'team.confirm': 'Turning this off removes the team task tools and teamwork guidance from later steps in this session and its subagent tree. Existing tasks and subagents are kept. It can also reduce cache reuse, so later requests may be billed again.',
+      'team.confirmYes': 'Turn off',
+      'team.cancel': 'Cancel',
+      'team.failed': 'Agent teamwork change failed: {message}',
+      'team.unavailable': 'This profile provides no Agent teamwork service',
       'warning.groupLoad': '{name} failed to load: {message}',
       'fallback': 'Select model',
       'loading': 'Loading models…',
@@ -167,14 +192,43 @@ window.__ModuleLoader__.load({
       'panel.catalogError': 'Failed to load model catalog: {message}',
       'panel.moveUp': 'Move earlier',
       'panel.moveDown': 'Move later',
+      'panel.size': 'Popup size',
+      'panel.sizeDesc': 'Set the composer popup width and height; family cards, lists, and the effort slider reflow to fit.',
+      'panel.width': 'Width',
+      'panel.height': 'Height',
+      'panel.preset.compact': 'Compact',
+      'panel.preset.standard': 'Standard',
+      'panel.preset.wide': 'Wide',
     }
 
     // ── Storage ────────────────────────────────────────────────────────────
-    /** @returns {{ prefs: Record<string, string>, recent: string[], showAll: boolean }} */
+    /** Popup size bounds, in CSS pixels. */
+    const PANEL_SIZE = { minWidth: 280, maxWidth: 560, minHeight: 300, maxHeight: 760 }
+
+    /** Default popup size; matches the CSS fallback. */
+    const PANEL_DEFAULT = { width: 340, height: 460 }
+
+    /**
+     * Clamp one stored dimension.
+     * @param {unknown} value - stored value.
+     * @param {number} min - lower bound.
+     * @param {number} max - upper bound.
+     * @param {number} fallback - value used when the stored one is unusable.
+     * @returns {number} a usable pixel size.
+     */
+    function clampSize(value, min, max, fallback) {
+      const number = Number(value)
+      if (!Number.isFinite(number)) return fallback
+      return Math.min(max, Math.max(min, Math.round(number)))
+    }
+
+    /** @returns {{ prefs: Record<string, string>, recent: string[], showAll: boolean, panel: { width: number, height: number } }} */
     function readStore() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY)
-        if (raw === null || raw === '') return { prefs: {}, recent: [], showAll: false }
+        if (raw === null || raw === '') {
+          return { prefs: {}, recent: [], showAll: false, panel: { ...PANEL_DEFAULT } }
+        }
         const value = JSON.parse(raw)
         const prefs = value !== null && typeof value === 'object' && value.prefs !== null && typeof value.prefs === 'object'
           ? Object.fromEntries(Object.entries(value.prefs).filter(([, v]) => typeof v === 'string'))
@@ -182,9 +236,13 @@ window.__ModuleLoader__.load({
         const recent = Array.isArray(value?.recent)
           ? value.recent.filter(item => typeof item === 'string').slice(0, 8)
           : []
-        return { prefs, recent, showAll: value?.showAll === true }
+        const panel = {
+          width: clampSize(value?.panel?.width, PANEL_SIZE.minWidth, PANEL_SIZE.maxWidth, PANEL_DEFAULT.width),
+          height: clampSize(value?.panel?.height, PANEL_SIZE.minHeight, PANEL_SIZE.maxHeight, PANEL_DEFAULT.height),
+        }
+        return { prefs, recent, showAll: value?.showAll === true, panel }
       } catch {
-        return { prefs: {}, recent: [], showAll: false }
+        return { prefs: {}, recent: [], showAll: false, panel: { ...PANEL_DEFAULT } }
       }
     }
 
@@ -740,29 +798,35 @@ window.__ModuleLoader__.load({
     /**
      * Panel position from the trigger's viewport rectangle.
      * @param {DOMRect} rect - trigger rectangle.
+     * @param {{ width: number, height: number }} [panel] - requested popup size.
      * @returns {{ left: number, width: number, top?: number, bottom?: number, maxHeight: number }} fixed position.
      */
-    function panelPosition(rect) {
+    function panelPosition(rect, panel) {
+      const size = panel ?? PANEL_DEFAULT
       const viewportWidth = window.innerWidth
       const viewportHeight = window.innerHeight
-      const width = Math.max(300, Math.min(420, viewportWidth - 24))
+      const width = Math.max(240, Math.min(PANEL_SIZE.maxWidth, size.width, viewportWidth - 24))
       const left = Math.max(12, Math.min(rect.left, viewportWidth - width - 12))
-      const preferred = 430
+      const preferred = Math.max(PANEL_SIZE.minHeight, Math.min(PANEL_SIZE.maxHeight, size.height))
       const above = rect.top - 12
       const below = viewportHeight - rect.bottom - 12
+      // Never let the fixed chrome (search, effort, team, footer) sit outside
+      // the viewport: the popup is capped by the measured space and by the
+      // viewport itself.
+      const ceiling = Math.max(0, viewportHeight - 24)
       if (above >= Math.min(preferred, 240) || above >= below) {
         return {
           left,
           width,
           bottom: viewportHeight - rect.top + 8,
-          maxHeight: Math.max(0, Math.min(preferred, above - 8)),
+          maxHeight: Math.max(0, Math.min(preferred, above - 8, ceiling)),
         }
       }
       return {
         left,
         width,
         top: rect.bottom + 8,
-        maxHeight: Math.max(0, Math.min(preferred, below - 8)),
+        maxHeight: Math.max(0, Math.min(preferred, below - 8, ceiling)),
       }
     }
 
@@ -802,6 +866,405 @@ window.__ModuleLoader__.load({
     h('circle', { cx: 9.5, cy: 11.5, r: 1.6, fill: 'currentColor' }))
 
     /**
+     * Brand accent for the effort slider's filled segment, keyed by the model
+     * family so the control reads as "this provider" rather than one generic
+     * blue. Unknown families fall back to the theme's brand primary.
+     * @param {any} entry - current catalog row.
+     * @returns {string} a CSS colour.
+     */
+    function providerAccent(entry) {
+      if (entry === undefined || entry === null) return 'var(--dsw-alias-brand-primary)'
+      const id = `${entry.providerId ?? ''} ${entry.providerName ?? ''}`.toLowerCase()
+      // Provider identity colours: DeepSeek keeps the theme brand blue, GPT the
+      // blue of the ChatGPT slider, Claude Anthropic's clay accent, Gemini its
+      // four-colour gradient.
+      if (/gpt|openai/.test(id)) return '#539af8'
+      if (/claude|anthropic/.test(id)) return '#d97757'
+      if (/gemini|google/.test(id)) {
+        return 'linear-gradient(90deg, #4285f4 0%, #9b72cb 34%, #d96570 67%, #f9ab00 100%)'
+      }
+      // DeepSeek's own brand blue (the theme's brand token is the ink accent).
+      return '#4d6bfe'
+    }
+
+    /**
+     * Codex-style reasoning-effort slider: one continuous track with a snap
+     * point per plan stop. The thumb follows the pointer through a damped
+     * rAF step, settles onto the nearest stop on release (snapping), and only
+     * then commits once — dragging never fires a request per pixel. Stops are
+     * exactly the plan's options, so native effort, Gemini variant ids, and
+     * Claude prompt-level effort keep their existing semantics.
+     */
+    function EffortSlider({ t, options, activeIndex, disabled, onPick, accent }) {
+      const last = Math.max(0, options.length - 1)
+      const trackRef = useRef(null)
+      const frameRef = useRef(0)
+      const valueRef = useRef(activeIndex)
+      const targetRef = useRef(activeIndex)
+      const pointerRef = useRef(null)
+      const pendingRef = useRef(false)
+      const settledRef = useRef(activeIndex)
+      const activeRef = useRef(activeIndex)
+      const pickRef = useRef(onPick)
+      const optionsRef = useRef(options)
+      pickRef.current = onPick
+      optionsRef.current = options
+      activeRef.current = activeIndex
+      const [value, setValue] = useState(activeIndex)
+      const [dragging, setDragging] = useState(false)
+      const [particles, setParticles] = useState([])
+      const particleIdRef = useRef(0)
+
+      // Follow an effort chosen outside the slider (row click, a new catalog
+      // snapshot) unless a drag or a commit is in flight.
+      useEffect(() => {
+        if (pointerRef.current !== null || pendingRef.current) return
+        valueRef.current = activeIndex
+        targetRef.current = activeIndex
+        settledRef.current = activeIndex
+        setValue(activeIndex)
+      }, [activeIndex])
+
+      useEffect(() => () => {
+        if (frameRef.current !== 0) cancelAnimationFrame(frameRef.current)
+      }, [])
+
+      // Animation only. The commit happens synchronously at the settle points
+      // below, so closing the panel can never drop a pending selection.
+      const tick = () => {
+        frameRef.current = 0
+        const target = targetRef.current
+        const next = valueRef.current + (target - valueRef.current) * 0.32
+        valueRef.current = Math.abs(target - next) < 0.004 ? target : next
+        setValue(valueRef.current)
+        if (valueRef.current !== target) frameRef.current = requestAnimationFrame(tick)
+      }
+
+      const animateTo = next => {
+        targetRef.current = Math.max(0, Math.min(last, next))
+        if (frameRef.current === 0) frameRef.current = requestAnimationFrame(tick)
+      }
+
+      /** Put the thumb back on the effort that is actually in force. */
+      const resync = () => {
+        const index = activeRef.current
+        settledRef.current = index
+        valueRef.current = index
+        targetRef.current = index
+        setValue(index)
+      }
+
+      /**
+       * Commit one stop and keep the control honest about the outcome.
+       * @param {number} index - requested stop.
+       */
+      const commitAt = index => {
+        const list = optionsRef.current
+        const clamped = Math.max(0, Math.min(list.length - 1, index))
+        if (clamped === settledRef.current) return
+        const previousIndex = settledRef.current
+        settledRef.current = clamped
+        // Moving up the scale rewards the gesture with a spark burst.
+        if (clamped > previousIndex && last > 0) spawnBoost(4, clamped / last)
+        pendingRef.current = true
+        const settle = ok => {
+          pendingRef.current = false
+          if (ok === false) resync()
+        }
+        Promise.resolve(pickRef.current(list[clamped]?.id)).then(settle, () => settle(false))
+      }
+
+      const valueAt = clientX => {
+        const rect = trackRef.current?.getBoundingClientRect()
+        if (rect === undefined || rect.width <= 0) return 0
+        return Math.max(0, Math.min(last, ((clientX - rect.left) / rect.width) * last))
+      }
+
+      // Magnetic snap: inside a narrow band the target sits exactly on a stop,
+      // so the thumb visibly sticks there and releases outside the band.
+      const magnet = raw => {
+        const nearest = Math.round(raw)
+        return Math.abs(raw - nearest) < 0.16 ? nearest : raw
+      }
+
+      /**
+       * Spawn the "boost" sparks: small white dots that drift right while they
+       * fade in, only while the effort moves up. Positions are percentages of
+       * the track, so they follow whatever popup size the user picked.
+       * @param {number} count - how many dots.
+       * @param {number} ratio - 0..1 position on the track.
+       */
+      const spawnBoost = (count, ratio) => {
+        const now = Date.now()
+        const batch = []
+        for (let index = 0; index < count; index += 1) {
+          particleIdRef.current += 1
+          batch.push({
+            id: particleIdRef.current,
+            born: now,
+            ratio: Math.max(0, Math.min(1, ratio)),
+            dx: 14 + Math.random() * 26,
+            dy: (Math.random() - 0.5) * 16,
+            delay: Math.random() * 90,
+            size: 3 + Math.random() * 3,
+          })
+        }
+        setParticles(previous => [...previous, ...batch].slice(-28))
+      }
+
+      // Drop spent sparks so a long drag cannot grow the list.
+      useEffect(() => {
+        if (particles.length === 0) return undefined
+        const timer = setTimeout(() => {
+          const cutoff = Date.now() - 800
+          setParticles(previous => {
+            const next = previous.filter(item => item.born > cutoff)
+            // Same reference when nothing expired, so this effect cannot loop.
+            return next.length === previous.length ? previous : next
+          })
+        }, 820)
+        return () => clearTimeout(timer)
+      }, [particles])
+
+      const onPointerDown = event => {
+        if (disabled || pendingRef.current || (event.button !== undefined && event.button !== 0)) return
+        pointerRef.current = event.pointerId
+        setDragging(true)
+        trackRef.current?.focus?.()
+        try {
+          trackRef.current?.setPointerCapture?.(event.pointerId)
+        } catch {
+          // A pointer that cannot be captured still drags over the track.
+        }
+        animateTo(magnet(valueAt(event.clientX)))
+      }
+
+      const onPointerMove = event => {
+        if (pointerRef.current !== event.pointerId || pendingRef.current) return
+        const next = magnet(valueAt(event.clientX))
+        // Only a rightward move emits sparks: "boost" reads as raising effort.
+        if (next > targetRef.current + 0.12 && last > 0) spawnBoost(1, next / last)
+        targetRef.current = next
+        if (frameRef.current === 0) frameRef.current = requestAnimationFrame(tick)
+      }
+
+      const release = event => {
+        pointerRef.current = null
+        setDragging(false)
+        try {
+          trackRef.current?.releasePointerCapture?.(event.pointerId)
+        } catch {
+          // Already released by the browser.
+        }
+      }
+
+      const onPointerUp = event => {
+        if (pointerRef.current !== event.pointerId) return
+        release(event)
+        const index = Math.round(valueAt(event.clientX))
+        animateTo(index)
+        commitAt(index)
+      }
+
+      // A cancelled gesture must not change the effort: snap back, no commit.
+      const onPointerCancel = event => {
+        if (pointerRef.current !== event.pointerId) return
+        release(event)
+        resync()
+      }
+
+      const onKeyDown = event => {
+        if (disabled || pendingRef.current) return
+        const current = Math.round(targetRef.current)
+        let next = null
+        if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = current + 1
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') next = current - 1
+        else if (event.key === 'Home') next = 0
+        else if (event.key === 'End') next = last
+        if (next === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        const clamped = Math.max(0, Math.min(last, next))
+        animateTo(clamped)
+        commitAt(clamped)
+      }
+
+      const index = Math.max(0, Math.min(last, Math.round(value)))
+      const ratio = last === 0 ? 0 : value / last
+      const percentAt = position => last === 0 ? 0 : (position / last) * 100
+      const labelOf = option => option === undefined
+        ? ''
+        : option.labelKey !== undefined ? t(option.labelKey) : option.label
+
+      return h('div', {
+        className: `dmp-slider${disabled ? ' dmp-slider-off' : ''}${dragging ? ' dmp-slider-dragging' : ''}`,
+        style: { '--dmp-accent': accent ?? 'var(--dsw-alias-brand-primary)' },
+      },
+      h('div', { className: 'dmp-slider-value' }, labelOf(options[index])),
+      h('div', {
+        ref: trackRef,
+        className: 'dmp-slider-track',
+        role: 'slider',
+        tabIndex: disabled ? -1 : 0,
+        'aria-valuemin': 0,
+        'aria-valuemax': last,
+        'aria-valuenow': index,
+        'aria-valuetext': labelOf(options[index]),
+        'aria-label': t('effort.title'),
+        'aria-disabled': disabled === true,
+        onPointerDown,
+        onPointerMove,
+        onPointerUp,
+        onPointerCancel,
+        onLostPointerCapture: onPointerCancel,
+        onKeyDown,
+      },
+      h('div', { className: 'dmp-slider-rail' },
+        h('div', { className: 'dmp-slider-fill', style: { width: `${ratio * 100}%` } })),
+      options.map((option, position) => h('span', {
+        key: `tick:${option.id === undefined ? '__default' : option.id}`,
+        className: `dmp-slider-tick${position <= index ? '' : ' dmp-slider-tick-off'}`,
+        style: { left: `${percentAt(position)}%` },
+      })),
+      particles.map(particle => h('span', {
+        key: particle.id,
+        className: 'dmp-boost',
+        'aria-hidden': true,
+        style: {
+          left: `${particle.ratio * 100}%`,
+          width: `${particle.size}px`,
+          height: `${particle.size}px`,
+          '--dmp-dx': `${particle.dx}px`,
+          '--dmp-dy': `${particle.dy}px`,
+          animationDelay: `${particle.delay}ms`,
+        },
+      })),
+      h('span', {
+        className: 'dmp-slider-thumb',
+        style: { left: `${ratio * 100}%` },
+      })))
+    }
+
+    /**
+     * Session-scoped Agent teamwork switch inside the composer popup.
+     *
+     * The shipped model menu hosts its "Use Agent Teams" switch in the
+     * `conversation.input.model.options` child list, which stops rendering
+     * while this picker owns the whole `conversation.input.model` seat. This
+     * control keeps the same contract — the `agentTeam` projection decides the
+     * state, enabling saves directly, and disabling a session that already ran
+     * a model request asks first — without declaring the seat's child slot
+     * again, which this runtime rejects for a second seat registration.
+     */
+    function TeamControl({ t, useProjection, selectTeamMode, locked }) {
+      const mode = useProjection('agentTeam')
+      const modelSelection = useProjection('modelSelection')
+      const [pending, setPending] = useState(false)
+      const [confirming, setConfirming] = useState(false)
+      const [error, setError] = useState(null)
+      const switchRef = useRef(null)
+      const cancelRef = useRef(null)
+
+      useEffect(() => {
+        if (confirming) cancelRef.current?.focus()
+      }, [confirming])
+
+      // No projection means the Host Agent Team plugin is not mounted.
+      if (mode === undefined) return null
+      const enabled = mode.enabled === true
+      // While the model-selection projection is unknown, a disable cannot be
+      // proven safe, so the switch waits like the shipped control does.
+      const waiting = modelSelection === undefined
+
+      const finish = () => {
+        setPending(false)
+        setConfirming(false)
+        switchRef.current?.focus()
+      }
+
+      const apply = next => {
+        if (pending) return
+        setPending(true)
+        setError(null)
+        Promise.resolve()
+          .then(() => selectTeamMode(next))
+          .then(failure => {
+            if (failure !== null && failure !== undefined) setError(String(failure))
+          }, cause => { setError(cause instanceof Error ? cause.message : String(cause)) })
+          .finally(finish)
+      }
+
+      const toggle = () => {
+        if (pending || waiting) return
+        if (!enabled) {
+          apply(true)
+          return
+        }
+        // A session that already ran a model request may have used team tools;
+        // ask before hiding them from later steps (mirrors the shipped toggle).
+        if (modelSelection.lastUsed !== null) {
+          setConfirming(true)
+          return
+        }
+        apply(false)
+      }
+
+      return h('div', { className: 'dmp-team' },
+        h('div', { className: 'dmp-team-row' },
+          h('div', { className: 'dmp-team-copy', title: t('team.desc') },
+            h('span', { className: 'dmp-team-title' }, t('team.title')),
+            h('span', { className: 'dmp-team-state' }, enabled ? t('team.on') : t('team.off'))),
+          h('button', {
+            ref: switchRef,
+            type: 'button',
+            role: 'switch',
+            'data-ep-row': '',
+            'aria-checked': enabled,
+            'aria-label': t('team.title'),
+            className: `dmp-switch${enabled ? ' dmp-switch-on' : ''}`,
+            disabled: locked === true || pending || waiting,
+            onClick: toggle,
+          }, h('span', { className: 'dmp-switch-thumb' }))),
+        confirming
+          ? h('div', {
+            className: 'dmp-team-confirm',
+            role: 'group',
+            'aria-live': 'assertive',
+            onKeyDown: event => {
+              if (event.key !== 'Escape') return
+              event.preventDefault()
+              event.stopPropagation()
+              setConfirming(false)
+              switchRef.current?.focus()
+            },
+          },
+          h('p', { className: 'dmp-team-confirm-text' }, t('team.confirm')),
+          h('div', { className: 'dmp-team-actions' },
+            h('button', {
+              ref: cancelRef,
+              type: 'button',
+              className: 'dmp-team-btn',
+              disabled: pending,
+              onClick: () => {
+                setConfirming(false)
+                switchRef.current?.focus()
+              },
+            }, t('team.cancel')),
+            h('button', {
+              type: 'button',
+              'data-ep-row': '',
+              className: 'dmp-team-btn dmp-team-btn-danger',
+              disabled: pending,
+              onClick: () => { apply(false) },
+            }, t('team.confirmYes'))))
+          : null,
+        error === null
+          ? null
+          : h('div', { className: 'dmp-alert', role: 'alert' },
+            h('span', { className: 'dmp-alert-text' }, t('team.failed', { message: error }))))
+    }
+
+    /**
      * One shared picker body rendered either inside the composer popup or as a
      * full main panel launched from the left sidebar.
      */
@@ -828,9 +1291,18 @@ window.__ModuleLoader__.load({
       const fullCatalog = buildCatalog(state.groups, t('provider.account'), settings.featured)
       const catalog = filterHiddenProviders(fullCatalog, settings.hiddenProviders)
       const current = currentEntryOf(fullCatalog, state.current)
-      const plan = current === undefined ? effortPlan({ providerId: '', model: {}, variants: {}, variantLevels: null }) : effortPlan(current)
-      const activeEffort = current === undefined ? undefined : effectiveEffort(state, current, plan, store.prefs)
-      const activeLabel = current === undefined ? undefined : effortLabel(plan, activeEffort, t)
+      // Keep the effort control mounted while a selection settles: the directory
+      // publishes the new selection before its catalog row resolves, and an
+      // undefined row would unmount the slider on every model switch.
+      const lastEntryRef = useRef(current)
+      if (current !== undefined) lastEntryRef.current = current
+      const effortEntry = current ?? lastEntryRef.current
+      const plan = effortEntry === undefined
+        ? effortPlan({ providerId: '', model: {}, variants: {}, variantLevels: null })
+        : effortPlan(effortEntry)
+      const activeEffort = effortEntry === undefined
+        ? undefined
+        : effectiveEffort(state, effortEntry, plan, store.prefs)
       const busy = state.status === 'selecting' || (state.pending !== null && state.pending !== undefined)
 
       // Keep the Host's prompt-level state aligned with the durable selection.
@@ -854,13 +1326,14 @@ window.__ModuleLoader__.load({
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [available, sessionId, currentProvider, currentModel])
 
+      // Keep keyboard focus inside the panel after a selection: the effort
+      // slider when the current model has stops, otherwise the menu itself.
       const focusActiveChip = () => {
         setTimeout(() => {
           const scope = menuRef.current
           if (scope === null) return
-          const chip = scope.querySelector('.dmp-chip-on:not(:disabled)')
-            ?? scope.querySelector('.dmp-chip:not(:disabled)')
-          if (chip instanceof HTMLElement) chip.focus()
+          const slider = scope.querySelector('.dmp-slider-track:not([aria-disabled="true"])')
+          if (slider instanceof HTMLElement) slider.focus()
           else if (mode === 'popup') scope.focus()
         }, 0)
       }
@@ -901,9 +1374,9 @@ window.__ModuleLoader__.load({
           result = await select(selection)
         } catch (error) {
           setActionError(error instanceof Error ? `${error.name}: ${error.message}` : String(error))
-          return
+          return false
         }
-        if (result === undefined) return
+        if (result === undefined) return true
         if (result.ok !== true) {
           const failure = result.error
           setActionError(failure === undefined
@@ -911,7 +1384,7 @@ window.__ModuleLoader__.load({
             : failure.code === 'session/writer-held'
               ? t('sessionInUse')
               : `${failure.code}: ${failure.message}`)
-          return
+          return false
         }
         setActionError(null)
         if (entryPlan.kind === 'none') {
@@ -933,6 +1406,7 @@ window.__ModuleLoader__.load({
         if (options.close === true) onRequestClose?.()
         else if (options.focusChips === true) focusActiveChip()
         onAfterSelect?.(entryPlan)
+        return true
       }
 
       const chooseEntry = entry => {
@@ -949,8 +1423,8 @@ window.__ModuleLoader__.load({
       }
 
       const chooseEffort = effort => {
-        if (current === undefined) return
-        void commit(current, plan, effort, { close: false })
+        if (effortEntry === undefined) return Promise.resolve(true)
+        return commit(effortEntry, plan, effort, { close: false })
       }
 
       const onMenuKeyDown = event => {
@@ -1064,6 +1538,14 @@ window.__ModuleLoader__.load({
           ? t('effort.variantHint')
           : undefined
 
+      // Slider position of the effort in force; a provider default (undefined
+      // id) only matches the synthetic leading stop of a native plan.
+      const activeOptionIndex = (() => {
+        const found = options.findIndex(option => option.id === activeEffort
+          || (option.id === undefined && activeEffort === undefined))
+        return found < 0 ? 0 : found
+      })()
+
       const shownError = actionError ?? state.error
 
       return h('div', {
@@ -1142,18 +1624,19 @@ window.__ModuleLoader__.load({
             : plan.kind === 'variant'
               ? t('effort.variantMode')
               : t('effort.nativeMode'))),
-        h('div', { className: 'dmp-chips', role: 'group', 'aria-label': t('effort.title') },
-          options.map(option => {
-            const on = option.id === activeEffort || (option.id === undefined && activeEffort === undefined)
-            return h('button', {
-              key: option.id === undefined ? '__default' : option.id,
-              type: 'button',
-              className: `dmp-chip${on ? ' dmp-chip-on' : ''}`,
-              'aria-pressed': on,
-              disabled: busy || current === undefined,
-              onClick: () => { chooseEffort(option.id) },
-            }, option.labelKey !== undefined ? t(option.labelKey) : option.label)
-          }))),
+        h(EffortSlider, {
+          t,
+          options,
+          activeIndex: activeOptionIndex,
+          // A pending selection must not dim the slider (`busy` dims to 55%,
+          // which read as a flicker on every effort change).
+          disabled: props.locked === true || effortEntry === undefined,
+          onPick: chooseEffort,
+          accent: providerAccent(effortEntry),
+        })),
+      props.team === null || props.team === undefined
+        ? null
+        : h(TeamControl, props.team),
       shownError === null || shownError === undefined
         ? null
         : h('div', { className: 'dmp-alert', role: 'alert' },
@@ -1272,7 +1755,7 @@ window.__ModuleLoader__.load({
         }
         const onResize = () => {
           const rect = triggerRef.current?.getBoundingClientRect()
-          if (rect !== undefined) setPosition(panelPosition(rect))
+          if (rect !== undefined) setPosition(panelPosition(rect, store.panel))
         }
         let scrollFrame = 0
         const onScroll = event => {
@@ -1306,6 +1789,15 @@ window.__ModuleLoader__.load({
         return () => { clearTimeout(timer) }
       }, [open])
 
+      // Re-anchor when the stored popup size changes (sidebar page → composer),
+      // so an open panel never keeps the previous width or height.
+      useEffect(() => {
+        if (!open) return
+        const rect = triggerRef.current?.getBoundingClientRect()
+        if (rect !== undefined) setPosition(panelPosition(rect, store.panel))
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [open, store.panel?.width, store.panel?.height])
+
       // Keep prompt-level effort synced even if the composer trigger is hidden
       // (`showComposerSeat === false`), so switching from the sidebar page or
       // reloading the app still keeps the Host's prompt section aligned.
@@ -1335,7 +1827,7 @@ window.__ModuleLoader__.load({
         if (locked) return
         const rect = triggerRef.current?.getBoundingClientRect()
         if (rect === undefined) return
-        setPosition(panelPosition(rect))
+        setPosition(panelPosition(rect, store.panel))
         setQuery('')
         setStore(previous => {
           if (!previous.showAll) return previous
@@ -1372,6 +1864,16 @@ window.__ModuleLoader__.load({
         t, available, sessionId, directory, load, select, settings,
         store, setStore, query, setQuery, searchRef,
         menuRef, panelId, style: position, mode: 'popup',
+        // The team switch needs the slot runtime's projection hook; without it
+        // the panel omits the row instead of throwing.
+        team: props.team === null || props.team === undefined || typeof props.useProjection !== 'function'
+          ? null
+          : {
+            t,
+            useProjection: props.useProjection,
+            selectTeamMode: props.team.selectTeamMode,
+            locked: props.locked === true || busy,
+          },
         onRequestClose: () => { closePanel(true) },
       })
 
@@ -1395,7 +1897,8 @@ window.__ModuleLoader__.load({
       h(SlidersIcon),
       h('span', { className: 'dmp-trigger-label' }, triggerName),
       triggerEffortLabel === undefined ? null : h('span', { className: 'dmp-trigger-effort' }, triggerEffortLabel),
-      busy ? h('span', { className: 'dmp-dot' }) : h(ChevronIcon, { open })),
+      busy ? h('span', { className: 'dmp-dot', 'aria-hidden': true }) : null,
+      h(ChevronIcon, { open })),
       open && panel !== null
         ? (createPortal !== null ? createPortal(panel, document.body) : panel)
         : null)
@@ -1417,6 +1920,28 @@ window.__ModuleLoader__.load({
         const settings = useSyncExternalStore(settingsSubscribe, settingsSnapshot)
         const writable = settings.writable !== false
         const store = useSyncExternalStore(sharedStore.subscribe, sharedStore.getSnapshot)
+        const panelSize = store.panel ?? PANEL_DEFAULT
+        /**
+         * Save one or both popup dimensions.
+         * @param {{ width?: number, height?: number }} patch - requested size.
+         */
+        const setPanelSize = patch => {
+          sharedStore.update(previous => {
+            const current = previous.panel ?? PANEL_DEFAULT
+            return {
+              ...previous,
+              panel: {
+                width: clampSize(patch.width ?? current.width, PANEL_SIZE.minWidth, PANEL_SIZE.maxWidth, PANEL_DEFAULT.width),
+                height: clampSize(patch.height ?? current.height, PANEL_SIZE.minHeight, PANEL_SIZE.maxHeight, PANEL_DEFAULT.height),
+              },
+            }
+          })
+        }
+        const sizePresets = [
+          { key: 'compact', width: 300, height: 380 },
+          { key: 'standard', width: 340, height: 460 },
+          { key: 'wide', width: 480, height: 420 },
+        ]
 
         const [groups, setGroups] = useState([])
         const [catalogStatus, setCatalogStatus] = useState('loading')
@@ -1631,6 +2156,45 @@ window.__ModuleLoader__.load({
                     disabled: !writable || saveState.phase === 'saving',
                     onClick: () => { void commitPatch({ featuredOnly: !(settings.featuredOnly === true) }) },
                   }, h('span', { className: 'dmp-switch-thumb' })))),
+              // Popup size card
+              h('section', { className: 'dmp-cfg-card' },
+                h('div', { className: 'dmp-cfg-row' },
+                  h('div', { className: 'dmp-cfg-row-copy' },
+                    h('div', { className: 'dmp-cfg-row-title' }, t('panel.size')),
+                    h('div', { className: 'dmp-cfg-row-desc' }, t('panel.sizeDesc'))),
+                  h('span', { className: 'dmp-cfg-size-value' }, `${panelSize.width} × ${panelSize.height}`)),
+                h('label', { className: 'dmp-cfg-slider' },
+                  h('span', { className: 'dmp-cfg-slider-label' }, t('panel.width')),
+                  h('input', {
+                    type: 'range',
+                    min: PANEL_SIZE.minWidth,
+                    max: PANEL_SIZE.maxWidth,
+                    step: 10,
+                    value: panelSize.width,
+                    'aria-label': t('panel.width'),
+                    onChange: event => { setPanelSize({ width: Number(event.target.value) }) },
+                  }),
+                  h('span', { className: 'dmp-cfg-slider-value' }, `${panelSize.width}`)),
+                h('label', { className: 'dmp-cfg-slider' },
+                  h('span', { className: 'dmp-cfg-slider-label' }, t('panel.height')),
+                  h('input', {
+                    type: 'range',
+                    min: PANEL_SIZE.minHeight,
+                    max: PANEL_SIZE.maxHeight,
+                    step: 10,
+                    value: panelSize.height,
+                    'aria-label': t('panel.height'),
+                    onChange: event => { setPanelSize({ height: Number(event.target.value) }) },
+                  }),
+                  h('span', { className: 'dmp-cfg-slider-value' }, `${panelSize.height}`)),
+                h('div', { className: 'dmp-seg', role: 'group', 'aria-label': t('panel.size') },
+                  sizePresets.map(preset => h('button', {
+                    key: preset.key,
+                    type: 'button',
+                    className: `dmp-seg-btn${panelSize.width === preset.width && panelSize.height === preset.height ? ' dmp-seg-btn-on' : ''}`,
+                    'aria-pressed': panelSize.width === preset.width && panelSize.height === preset.height,
+                    onClick: () => { setPanelSize({ width: preset.width, height: preset.height }) },
+                  }, t(`panel.preset.${preset.key}`))))),
               // Provider visibility card
               h('section', { className: 'dmp-cfg-card' },
                 h('div', { className: 'dmp-cfg-row-copy' },
@@ -1844,11 +2408,15 @@ window.__ModuleLoader__.load({
   position: fixed; z-index: 1100; box-sizing: border-box;
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
   padding: 4px; border: 0;
+  overscroll-behavior: contain;
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
   border-radius: 12px; background: var(--dsw-alias-bg-overlay);
   box-shadow: var(--dsw-elevation-prominent, 0 16px 48px rgba(0, 0, 0, 0.22));
   color: var(--dsw-alias-label-primary); font-family: inherit; font-size: 13px;
 }
+/* Every child may shrink to nothing, so a long catalogue can never push the
+   footer (Show all / Done) outside the rounded panel. */
+.dmp-menu > * { min-height: 0; }
 .dmp-search {
   display: flex; align-items: center; gap: 6px; flex: 0 0 auto;
   margin: 1px 1px 4px; padding: 5px 8px; border-radius: 8px;
@@ -1877,43 +2445,86 @@ window.__ModuleLoader__.load({
 @media (hover: hover) { .dmp-pill:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); } }
 .dmp-pill:disabled { color: var(--dsw-alias-label-dimmed, var(--dsw-alias-label-tertiary)); cursor: default; }
 .dmp-effort {
-  flex: 0 0 auto; margin: 5px 1px 3px; padding: 4px 5px 6px;
-  border-radius: 8px; background: var(--dsw-alias-bg-layer-2);
+  flex: 0 0 auto; margin: 6px 0 0; padding: 10px 4px 6px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
 }
 .dmp-effort-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dmp-effort-head {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-  padding: 2px 2px 4px; color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary));
-  font-size: 11px; line-height: 16px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 2px 9px; color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary));
+  font-size: 11px; line-height: 16px; letter-spacing: 0.01em;
 }
 .dmp-effort-kind {
-  flex: 0 0 auto; padding: 0 5px; border-radius: 4px;
-  background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-tertiary);
-  font-size: 11px; line-height: 16px; letter-spacing: 0.02em; cursor: help;
-}
-.dmp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.dmp-chip {
-  height: 26px; padding: 0 9px; border: 1px solid transparent; border-radius: 7px;
+  flex: 0 0 auto; padding: 1px 6px; border-radius: 999px;
   background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-tertiary);
-  font-family: inherit; font-size: 12px; line-height: 24px; cursor: pointer;
+  font-size: 10px; line-height: 14px; letter-spacing: 0.02em; cursor: help;
 }
-@media (hover: hover) { .dmp-chip:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); } }
-.dmp-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); }
-.dmp-chip-on {
-  border-color: var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
-  color: var(--dsw-alias-label-primary); font-weight: 600;
+.dmp-slider { display: flex; flex-direction: column; gap: 6px; padding: 0 2px 2px; user-select: none; -webkit-user-select: none; }
+.dmp-slider-value {
+  text-align: center; font-size: 13px; font-weight: 600; line-height: 18px;
+  color: var(--dsw-alias-label-primary); letter-spacing: 0.01em;
 }
-.dmp-chip:disabled { color: var(--dsw-alias-label-dimmed, var(--dsw-alias-label-tertiary)); cursor: default; }
+.dmp-slider-track {
+  position: relative; height: 22px; margin: 0 2px; border-radius: 999px;
+  cursor: pointer; touch-action: none; outline: none;
+}
+.dmp-slider-track:focus-visible {
+  box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary));
+}
+.dmp-slider-rail {
+  position: absolute; inset: 0; border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dmp-slider-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
+  background: var(--dmp-accent, var(--dsw-alias-brand-primary));
+  transition: background-color 160ms ease;
+}
+.dmp-slider-tick {
+  position: absolute; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px;
+  border-radius: 50%; background: #ffffff; opacity: 0.5;
+  pointer-events: none;
+}
+.dmp-slider-tick-off { background: var(--dsw-alias-label-tertiary); opacity: 0.25; }
+.dmp-slider-thumb {
+  position: absolute; top: 50%; width: 24px; height: 24px; z-index: 2;
+  transform: translate(-50%, -50%);
+  border-radius: 50%; background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  pointer-events: none;
+  transition: transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.dmp-slider-dragging .dmp-slider-thumb { transform: translate(-50%, -50%) scale(1.08); }
+.dmp-boost {
+  position: absolute; top: 50%; z-index: 1;
+  border-radius: 50%; background: #ffffff;
+  pointer-events: none; opacity: 0;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.85);
+  animation: dmp-boost 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes dmp-boost {
+  0% { opacity: 0; transform: translate(-50%, -50%) translate(0, 0) scale(0.5); }
+  30% { opacity: 0.95; }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(var(--dmp-dx, 22px), var(--dmp-dy, 0px)) scale(1);
+  }
+}
+.dmp-slider-off { opacity: 0.5; }
+.dmp-slider-off .dmp-slider-track { cursor: default; }
+@media (hover: hover) { .dmp-slider-label:hover { color: var(--dsw-alias-label-primary); } }
+.dmp-slider-off { opacity: 0.55; }
+.dmp-slider-off .dmp-slider-track { cursor: default; }
 .dmp-list {
-  flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 2px 0;
+  flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 2px 0;
   scrollbar-width: thin;
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 .dmp-families {
-  flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto;
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
   align-content: start; gap: 4px; padding: 2px;
   scrollbar-width: thin;
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
@@ -1997,6 +2608,30 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary); font-family: inherit; font-size: 11px; cursor: pointer;
 }
 @media (hover: hover) { .dmp-done:hover { background: var(--dsw-alias-interactive-bg-hover, transparent); } }
+.dmp-team {
+  display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto;
+  margin: 0; padding: 8px 4px 0; border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dmp-team-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.dmp-team-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dmp-team-title { font-size: 12px; font-weight: 500; line-height: 17px; color: var(--dsw-alias-label-primary); }
+.dmp-team-state { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-tertiary); }
+.dmp-team-confirm {
+  display: flex; flex-direction: column; gap: 6px; padding-top: 6px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dmp-team-confirm-text { margin: 0; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+.dmp-team-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.dmp-team-btn {
+  height: 24px; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary);
+  font-family: inherit; font-size: 11px; cursor: pointer;
+}
+.dmp-team-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); }
+@media (hover: hover) { .dmp-team-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); } }
+.dmp-team-btn:disabled { opacity: 0.5; cursor: default; }
+.dmp-team-btn-danger { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
+@media (hover: hover) { .dmp-team-btn-danger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger, var(--dsw-alias-bg-layer-1)); } }
 .dmp-page-head-actions { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
 .dmp-cfg-status { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .dmp-cfg-status-ok { color: var(--dsw-alias-state-success-primary); }
@@ -2028,6 +2663,16 @@ window.__ModuleLoader__.load({
 .dmp-cfg-row-copy { min-width: 0; flex: 1 1 auto; }
 .dmp-cfg-row-title { font-size: 13px; font-weight: 500; line-height: 19px; color: var(--dsw-alias-label-primary); }
 .dmp-cfg-row-desc { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-secondary); margin-top: 1px; }
+.dmp-cfg-slider { display: flex; align-items: center; gap: 10px; }
+.dmp-cfg-slider-label { flex: 0 0 38px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dmp-cfg-slider input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--dsw-alias-brand-primary); }
+.dmp-cfg-slider-value {
+  flex: 0 0 auto; min-width: 34px; text-align: right;
+  font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums;
+}
+.dmp-cfg-size-value {
+  font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums;
+}
 .dmp-cfg-count { font-size: 11px; font-weight: 400; color: var(--dsw-alias-brand-primary); margin-left: 6px; }
 .dmp-cfg-models { flex: 1 1 auto; min-height: 0; }
 .dmp-cfg-models-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
@@ -2162,6 +2807,16 @@ window.__ModuleLoader__.load({
           ? locale.bind(NS)
           : key => (zh[key] ?? key)
 
+        // `remote.agentTeams` is a scoped Remote namespace: Cordis exposes it
+        // only to a context that injected it, and a Host without Agent Team
+        // never provides it. Track it through a scoped injection so the picker
+        // still loads where the capability is absent.
+        let agentTeams
+        ctx.inject(['remote', 'remote.agentTeams'], (scope) => {
+          agentTeams = scope.remote.agentTeams
+          return () => { agentTeams = undefined }
+        })
+
         let settingsSnapshot = DEFAULT_SETTINGS
         let settingsGen = 0
         const settingsListeners = new Set()
@@ -2235,6 +2890,26 @@ window.__ModuleLoader__.load({
             const addressed = sessions !== undefined && typeof sessions.subagentAddress === 'function'
               ? sessions.subagentAddress(sessionId) !== undefined
               : false
+            // Team mode belongs to the root of a subagent tree; a listed child
+            // Session keeps the seat but gets no switch.
+            const listedChild = sessions !== undefined && sessions.list !== undefined
+              && sessions.list.getSnapshot?.()?.byId?.[sessionId]?.origin === 'subagent'
+            /**
+             * Save the team selection for this Session.
+             * @param {boolean} enabled - requested team mode.
+             * @returns {Promise<string|null>} null on success, otherwise the reason.
+             */
+            const selectTeamMode = async (enabled) => {
+              const teams = agentTeams
+              if (teams === undefined || typeof teams.setEnabled !== 'function') return t('team.unavailable')
+              try {
+                const response = await teams.setEnabled(sessionId, enabled)
+                if (response === undefined || response.ok === true) return null
+                return response.error === undefined ? 'failed' : response.error.message
+              } catch (error) {
+                return error instanceof Error ? error.message : String(error)
+              }
+            }
             if (addressed || models === undefined) {
               return {
                 available: false, sessionId, directory: null,
@@ -2258,6 +2933,7 @@ window.__ModuleLoader__.load({
               directory: directory.store,
               settingsStore,
               refreshSettings,
+              team: listedChild ? null : { selectTeamMode },
               load: () => { directory.load().catch(() => { /* surfaced on the store */ }) },
               select: selection => directory.select(selection),
             }

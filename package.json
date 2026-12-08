@@ -1,9 +1,9 @@
 {
   "name": "dsh-model-picker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "A compact model picker for the DSH composer: curated families, one-click reasoning effort, and prompt-level effort for providers that expose no native levels.",
+  "description": "A compact model picker for the DSH composer: curated families, one-click reasoning effort, prompt-level effort for providers that expose no native levels, and the root session's Agent teamwork switch where the shipped model menu would hide it.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
