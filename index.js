@@ -6,8 +6,8 @@
  *    `featured`, `featuredOnly`, `collapsedPerFamily`) via `Config` +
  *    `ctx.configEditor` so the left-sidebar settings page and DSH Settings stay
  *    in sync.
- * 2. Keep per-session prompt-level thinking effort for Claude models (which
- *    expose no native reasoning effort) and emit it through a system-prompt
+ * 2. Keep per-session prompt-level thinking effort for models without
+ *    native reasoning effort and emit it through a system-prompt
  *    section when that exact session/model is assembled.
  */
 
@@ -77,7 +77,7 @@ const DIRECTIVES = {
 }
 
 /** Services this Host half needs. */
-export const inject = ['webServer', 'connection', 'systemPrompt']
+export const inject = ['webServer', 'connection', 'systemPrompt', 'commands']
 
 /**
  * @param {import('node:http').ServerResponse} res - response owner.
@@ -261,6 +261,26 @@ export function apply(ctx, config = {}) {
   const systemPrompt = ctx.get('systemPrompt')
 
   const currentSettings = () => normalizeSettings(config)
+  function saveEffort(accepted) {
+    state.delete(accepted.sessionId)
+    if (accepted.effort === null) return
+    const { provider, model, effort } = accepted
+    state.set(accepted.sessionId, { provider, model, effort })
+    if (state.size > MAX_ENTRIES) state.delete(state.keys().next().value)
+  }
+  // Desktop does not serve custom HTTP routes. Bind writes to the caller.
+  ctx.commands.register({
+    name: 'picker-effort', description: 'Set prompt effort for this session (model picker)',
+    recordInput: false,
+    handler({ agent, rawInput }) {
+      try {
+        saveEffort(selectionOf({ ...JSON.parse(rawInput), sessionId: String(agent.id) }))
+        return { kind: 'success' }
+      } catch (error) {
+        return { kind: 'error', text: String(error) }
+      }
+    },
+  })
 
   // Connection owns deployment trust and browser authentication. An
   // unauthenticated caller must not be able to steer another session's prompt
@@ -342,16 +362,7 @@ export function apply(ctx, config = {}) {
           writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
           return
         }
-        // Re-insert so the Map's iteration order stays a recency order.
-        state.delete(accepted.sessionId)
-        if (accepted.effort !== null) {
-          state.set(accepted.sessionId, {
-            provider: accepted.provider,
-            model: accepted.model,
-            effort: accepted.effort,
-          })
-          if (state.size > MAX_ENTRIES) state.delete(state.keys().next().value)
-        }
+        saveEffort(accepted)
         writeJson(res, 200, { ok: true })
       },
     }), 'dsh-model-picker: pseudo-effort route')
