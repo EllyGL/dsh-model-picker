@@ -19,7 +19,6 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-model-picker'
     const STORAGE_KEY = 'dsh-model-picker:v1'
     const ROUTE = 'dsh-model-picker/effort'
-    const SETTINGS_ROUTE = 'dsh-model-picker/settings'
     const DEFAULT_SETTINGS = { showRecent: true, hiddenProviders: [], featured: [], featuredOnly: false, collapsedPerFamily: 1, writable: true }
     const EMPTY_SETTINGS_STORE = {
       subscribe: () => () => {},
@@ -730,62 +729,9 @@ window.__ModuleLoader__.load({
       return { groups, total }
     }
 
-    /**
-     * Read the Host-rendered plugin options (which models the collapsed grid
-     * features, and how many each family shows).
-     * @returns {Promise<{ settings: { showRecent: boolean, featured: string[], featuredOnly: boolean, collapsedPerFamily: number }, writable: boolean } | null>}
-     */
-    async function fetchSettings() {
-      if (typeof document === 'undefined' || typeof document.baseURI !== 'string' || document.baseURI === '') return null
-      try {
-        const url = new URL(SETTINGS_ROUTE, document.baseURI).href
-        const response = await fetch(url, {
-          method: 'GET',
-          headers: { accept: 'application/json' },
-          cache: 'no-store',
-          credentials: 'same-origin',
-        })
-        if (!response.ok) return null
-        const body = await response.json()
-        if (body?.settings === null || typeof body?.settings !== 'object') return null
-        return {
-          writable: body.writable !== false,
-          settings: normalizeClientSettings(body.settings),
-        }
-      } catch {
-        return null
-      }
-    }
-
-    /**
-     * Save updated plugin options to the Host profile via configEditor.
-     * @param {Partial<{ showRecent: boolean, featured: string[], featuredOnly: boolean, collapsedPerFamily: number }>} patch
-     * @returns {Promise<{ ok: true, settings: ReturnType<typeof normalizeClientSettings>, writable: boolean } | { ok: false, error: string }>}
-     */
-    async function postSettings(patch) {
-      if (typeof document === 'undefined' || typeof document.baseURI !== 'string' || document.baseURI === '') {
-        return { ok: false, error: 'unavailable' }
-      }
-      try {
-        const url = new URL(SETTINGS_ROUTE, document.baseURI).href
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify(patch),
-          credentials: 'same-origin',
-        })
-        const body = await response.json().catch(() => null)
-        if (!response.ok || body?.ok !== true) {
-          return { ok: false, error: typeof body?.error === 'string' ? body.error : `HTTP ${response.status}` }
-        }
-        return {
-          ok: true,
-          writable: body.writable !== false,
-          settings: normalizeClientSettings(body.settings),
-        }
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : String(error) }
-      }
+    function settingsValue(response) {
+      if (response?.ok === false) throw new Error(response.error.message)
+      return response?.ok === true ? response.value : response
     }
 
     /**
@@ -2104,6 +2050,8 @@ window.__ModuleLoader__.load({
                 className: 'dmp-page-back',
                 onClick: backToChat,
               }, t('panel.back')))),
+          settings.loadError ? h('div', { className: 'dmp-alert', role: 'alert' },
+            settings.loadError, h('button', { type: 'button', onClick: refreshSettings }, t('retry'))) :
           !writable ? h('div', { className: 'dmp-alert dmp-alert-warn', role: 'status' },
             h('span', { className: 'dmp-alert-text' }, t('panel.readOnly'))) : null,
           h('div', { className: 'dmp-cfg-body' },
@@ -2793,7 +2741,7 @@ window.__ModuleLoader__.load({
 
     let catalogModels
     return {
-      inject: ['slots', 'sessions', 'locale', 'modelDirectories', 'layout', 'remote', 'remote.session'],
+      inject: ['slots', 'sessions', 'locale', 'modelDirectories', 'layout', 'remote', 'remote.session', 'remote.settings'],
       // Pure helpers exposed for the workspace check; the client loader ignores
       // unknown exports.
         __test: {
@@ -2828,7 +2776,10 @@ window.__ModuleLoader__.load({
           return () => { agentTeams = undefined }
         })
 
-        let settingsSnapshot = DEFAULT_SETTINGS
+        let settingsSnapshot = { ...DEFAULT_SETTINGS, writable: false }
+        const settingsApi = ctx.remote.settings
+        let writing = false
+        let refreshPending = false
         let settingsGen = 0
         const settingsListeners = new Set()
         const publishSettings = next => {
@@ -2843,19 +2794,37 @@ window.__ModuleLoader__.load({
           },
           getSnapshot: () => settingsSnapshot,
         }
+        const showView = (view, writable) => {
+          if (!view?.value || !Number.isInteger(view.revision)) throw new Error('dsh-model-picker: settings unavailable')
+          publishSettings({ ...normalizeClientSettings(view.value), writable, ns: view.ns, revision: view.revision })
+        }
         const refreshSettings = async () => {
+          if (writing) { refreshPending = true; return }
           const gen = ++settingsGen
-          const result = await fetchSettings()
-          if (result === null || gen !== settingsGen) return
-          publishSettings({ ...result.settings, writable: result.writable })
+          try {
+            const info = settingsValue(await settingsApi.describe())
+            if (gen !== settingsGen) return
+            const view = info.namespaces.find(item => item.ns === 'dsh-model-picker' || item.ns === 'include:dsh-model-picker')
+            showView(view, info.writable !== false)
+          } catch (error) {
+            if (gen === settingsGen) publishSettings({ ...settingsSnapshot, writable: false, loadError: String(error) })
+          }
         }
         const saveSettings = async patch => {
-          const gen = ++settingsGen
-          const result = await postSettings(patch)
-          if (result.ok && gen === settingsGen) {
-            publishSettings({ ...result.settings, writable: result.writable })
+          if (writing || !settingsSnapshot.writable) return { ok: false, error: 'Settings unavailable or busy' }
+          writing = true
+          ++settingsGen
+          try {
+            const { ns, revision } = settingsSnapshot
+            showView(settingsValue(await settingsApi.update(ns, patch, revision)), true)
+            return { ok: true }
+          } catch (error) {
+            refreshPending = true
+            return { ok: false, error: error instanceof Error ? error.message : String(error) }
+          } finally {
+            writing = false
+            if (refreshPending) { refreshPending = false; void refreshSettings() }
           }
-          return result
         }
         void refreshSettings()
         const remote = ctx.get('remote')
