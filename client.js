@@ -491,16 +491,6 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * @param {string} providerId - provider id.
-     * @param {{ model: { id: string, name: string } }} entry - catalog row.
-     * @returns {boolean} whether the row is a Claude-family route without native effort.
-     */
-    function isClaudeLike(providerId, entry) {
-      const haystack = `${providerId} ${entry.model.id} ${entry.model.name}`.toLowerCase()
-      return /claude|anthropic/.test(haystack)
-    }
-
-    /**
      * @param {{ providerId: string, model: { id: string } }} entry - catalog row.
      * @returns {string} stable route key.
      */
@@ -538,21 +528,20 @@ window.__ModuleLoader__.load({
           levels: entry.variantLevels,
         }
       }
-      if (isClaudeLike(entry.providerId, entry)) {
-        return {
-          kind: 'prompt',
-          options: [
-            { id: 'default', labelKey: 'effort.providerDefault' },
-            { id: 'low', labelKey: 'effort.low' },
-            { id: 'medium', labelKey: 'effort.medium' },
-            { id: 'high', labelKey: 'effort.high' },
-            { id: 'xhigh', labelKey: 'effort.xhigh' },
-          ],
-          defaultId: 'default',
-          levels: ['default', 'low', 'medium', 'high', 'xhigh'],
-        }
+      // A gateway can omit native effort metadata for any model family.
+      // Keep the provider default until the user explicitly opts in.
+      return {
+        kind: 'prompt',
+        options: [
+          { id: 'default', labelKey: 'effort.providerDefault' },
+          { id: 'low', labelKey: 'effort.low' },
+          { id: 'medium', labelKey: 'effort.medium' },
+          { id: 'high', labelKey: 'effort.high' },
+          { id: 'xhigh', labelKey: 'effort.xhigh' },
+        ],
+        defaultId: 'default',
+        levels: ['default', 'low', 'medium', 'high', 'xhigh'],
       }
-      return { kind: 'none', options: [], defaultId: undefined, levels: null }
     }
 
     /**
@@ -681,23 +670,27 @@ window.__ModuleLoader__.load({
      * @param {string} sessionId - owning session.
      * @param {{ provider: string, model: string, effort: 'low'|'medium'|'high'|null }} payload - state.
      */
-    function postEffort(sessionId, payload) {
-      if (typeof document === 'undefined' || typeof document.baseURI !== 'string' || document.baseURI === '') return
-      let url
+    let commands
+    async function postEffort(sessionId, payload, explicit = false) {
       try {
-        url = new URL(ROUTE, document.baseURI).href
-      } catch {
-        return
+        if (commands) {
+          if (!explicit && payload.effort === null) return null
+          const response = await commands.execute(sessionId, `/picker-effort ${JSON.stringify(payload)}`, [])
+          const result = response?.value?.result ?? response?.result
+          return result?.kind === 'success' ? null : response?.error?.message ?? result?.text ?? 'picker-effort unavailable'
+        }
+        const response = await fetch(new URL(ROUTE, document.baseURI).href, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId, ...payload }),
+          keepalive: true,
+        })
+        const body = await response.json().catch(() => null)
+        if (!response.ok || body?.ok !== true) return body?.error ?? `HTTP ${response.status}`
+        return null
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
       }
-      void fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId, ...payload }),
-        keepalive: true,
-      }).catch(() => {
-        // The prompt-level control is soft: a failed post leaves the previous
-        // instruction in place and never blocks a conversation.
-      })
     }
 
     /**
@@ -1371,7 +1364,8 @@ window.__ModuleLoader__.load({
         }
         let result
         try {
-          result = await select(selection)
+          result = entryPlan.kind === 'prompt' && entryMatchesCurrent(entry, state.current)
+            ? { ok: true } : await select(selection)
         } catch (error) {
           setActionError(error instanceof Error ? `${error.name}: ${error.message}` : String(error))
           return false
@@ -1386,23 +1380,23 @@ window.__ModuleLoader__.load({
               : `${failure.code}: ${failure.message}`)
           return false
         }
-        setActionError(null)
-        if (entryPlan.kind === 'none') {
-          rememberEffort(entry, undefined)
-        } else {
-          rememberEffort(entry, effort ?? entryPlan.defaultId)
-        }
-        rememberRecent(entry)
         if (entryPlan.kind === 'prompt') {
           const chosen = effort ?? entryPlan.defaultId
-          postEffort(sessionId, {
+          const error = await postEffort(sessionId, {
             provider: entry.providerId,
             model: entry.model.id,
             effort: chosen === 'default' ? null : chosen,
-          })
+          }, true)
+          if (error !== null) {
+            setActionError(t('error.action', { message: error }))
+            return false
+          }
         } else {
           postEffort(sessionId, { provider: entry.providerId, model: entry.model.id, effort: null })
         }
+        setActionError(null)
+        rememberEffort(entry, effort ?? entryPlan.defaultId)
+        rememberRecent(entry)
         if (options.close === true) onRequestClose?.()
         else if (options.focusChips === true) focusActiveChip()
         onAfterSelect?.(entryPlan)
@@ -1957,17 +1951,14 @@ window.__ModuleLoader__.load({
         const savedTimerRef = useRef(0)
 
         const loadCatalog = useCallback(() => {
-          const remoteSession = remote?.session
-          if (remoteSession === undefined || typeof remoteSession.modelCatalog !== 'function') {
-            if (!mountedRef.current) return
-            setCatalogStatus('error')
-            setCatalogError('modelCatalog unavailable')
-            return
-          }
           const gen = ++catalogGenRef.current
           setCatalogStatus('loading')
           setCatalogError(null)
-          void remoteSession.modelCatalog().then(response => {
+          void Promise.resolve().then(() => {
+            if (typeof catalogModels?.catalog === 'function') return catalogModels.catalog()
+            if (typeof remote?.session?.modelCatalog === 'function') return remote.session.modelCatalog()
+            throw new Error('models.catalog unavailable')
+          }).then(response => {
             if (!mountedRef.current || gen !== catalogGenRef.current) return
             if (!response || response.ok !== true) {
               setCatalogStatus('error')
@@ -2800,6 +2791,7 @@ window.__ModuleLoader__.load({
 }
 `
 
+    let catalogModels
     return {
       inject: ['slots', 'sessions', 'locale', 'modelDirectories', 'layout', 'remote', 'remote.session'],
       // Pure helpers exposed for the workspace check; the client loader ignores
@@ -2810,6 +2802,14 @@ window.__ModuleLoader__.load({
         ModelPicker, makeSidebarPage, mainViewSessionId, sharedStore,
       },
       apply(ctx) {
+        ctx.inject(['remote', 'remote.commands'], scope => {
+          commands = scope.remote.commands
+          return () => { commands = undefined }
+        })
+        ctx.inject(['remote', 'remote.models'], scope => {
+          catalogModels = scope.remote.models
+          return () => { catalogModels = undefined }
+        })
         const locale = ctx.get('locale')
         if (locale !== undefined) {
           ctx.effect(() => locale.register(NS, { zh, en }), 'dsh-model-picker: dictionaries')
